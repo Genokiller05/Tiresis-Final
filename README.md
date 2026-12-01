@@ -66,3 +66,13 @@ npm run build
 ## Alcance del demo
 
 El acceso de administrador y las contraseñas se mantienen deliberadamente sencillos para este demo. Antes de producción deben incorporarse hash de contraseñas, sesiones firmadas, autorización por rol, gestión de secretos y almacenamiento persistente externo para archivos subidos.
+
+## Entrega de cierre
+
+- Aplicación desplegada: https://tiresis-web-production.up.railway.app
+- Documento editable: [`Tiresis_cierre_proyecto.docx`](Tiresis_cierre_proyecto.docx)
+- Documento final: [`Tiresis_cierre_proyecto.pdf`](Tiresis_cierre_proyecto.pdf)
+- Evidencias: [`documentacion/evidencias/`](documentacion/evidencias/)
+- Versión final: [`v1.0.0-demo`](https://github.com/Genokiller05/Tiresis-Final/tree/v1.0.0-demo)
+
+La cuenta de demostración y las restricciones de seguridad se documentan dentro de la entrega formal.
