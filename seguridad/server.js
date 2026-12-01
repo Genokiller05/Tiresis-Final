@@ -4,13 +4,13 @@ const path = require('path');
 const crypto = require('crypto');
 const cors = require('cors');
 const multer = require('multer');
-const { createClient } = require('@supabase/supabase-js');
 const Stripe = require('stripe');
 require('dotenv').config();
 
 const nodemailer = require('nodemailer');
 const authMiddleware = require('./middleware/authMiddleware');
 const CameraStreamManager = require('./cameraStreamManager');
+const database = require('./database/postgres');
 
 // --- STRIPE CONFIGURATION ---
 const stripeKey = process.env.STRIPE_SECRET_KEY;
@@ -21,24 +21,20 @@ const stripe = stripeKey ? Stripe(stripeKey) : null;
 
 console.log('\n\n');
 console.log('=================================================');
-console.log('!!! SERVER STARTING IN SUPABASE MODE !!!');
+console.log('!!! SERVER STARTING IN POSTGRESQL MODE !!!');
 console.log('=================================================\n\n');
 
-// Supabase Configuration
-const supabaseUrl = process.env.SUPABASE_URL || 'https://uwhlbpaabyfoomnlkktt.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_KEY;
-
-if (!supabaseServiceKey) {
-  console.error('\n❌ FATAL: SUPABASE_SERVICE_KEY no está configurada en .env');
-  console.error('   El backend DEBE usar la service role key, NO la anon key.');
-  console.error('   Agrega SUPABASE_SERVICE_KEY=eyJhbG... en tu archivo .env\n');
+if (!process.env.DATABASE_URL) {
+  console.error('\n❌ FATAL: DATABASE_URL no está configurada.');
+  console.error('   Agrega la URL PostgreSQL de Railway en el entorno.\n');
   process.exit(1);
 }
 
-const supabase = require('@supabase/supabase-js').createClient(supabaseUrl, supabaseServiceKey);
+// Alias temporal para mantener legibles los endpoints mientras se usa PostgreSQL directo.
+const supabase = database;
 
 const app = express();
-const port = 3000;
+const port = Number(process.env.PORT || 3000);
 
 // Path to data for migration purposes only
 const dataDir = path.join(__dirname, 'data');
@@ -213,6 +209,26 @@ const buildCameraFromPayload = (payload, existingCamera = null, siteId = DEFAULT
   return normalizeCamera(merged, siteId);
 };
 
+const cameraToDatabase = (camera) => ({
+  id: camera.id,
+  site_id: camera.site_id,
+  name: camera.name,
+  ip: camera.ip,
+  marca: camera.marca,
+  modelo: camera.modelo,
+  area: camera.area,
+  alertas: camera.alertas,
+  activa: camera.activa,
+  primary_stream_url: camera.primaryStreamUrl,
+  primary_stream_type: camera.primaryStreamType,
+  stream_mode: camera.streamMode,
+  stereo_enabled: camera.stereoEnabled,
+  left_stream_url: camera.leftStreamUrl,
+  left_stream_type: camera.leftStreamType,
+  right_stream_url: camera.rightStreamUrl,
+  right_stream_type: camera.rightStreamType
+});
+
 const getCameraById = (cameraId) => {
   const cameras = readCameras();
   return cameras.find((camera) => camera.id === cameraId) || null;
@@ -331,79 +347,22 @@ app.post('/api/migrate', async (req, res) => {
 // POST: Login (Proxy to Supabase Auth)
 // [REMOVED DUPLICATE LOGIN ENDPOINT]
 
-// POST: Upload photo — sube a Supabase Storage y retorna URL pública
+// POST: Upload photo — Railway usa el volumen local/persistente configurado para uploads.
 app.post('/api/upload', upload.single('photo'), async (req, res) => {
   if (!req.file) return res.status(400).json({ message: 'No se subió ningún archivo.' });
-
-  try {
-    // Read the file from disk (multer already saved it)
-    const fileBuffer = fs.readFileSync(req.file.path);
-    const fileName = `guards/${req.file.filename}`;
-    const contentType = req.file.mimetype || 'image/jpeg';
-
-    // Upload to Supabase Storage bucket 'guard-photos'
-    const { data, error } = await supabase.storage
-      .from('guard-photos')
-      .upload(fileName, fileBuffer, {
-        contentType,
-        upsert: true
-      });
-
-    if (error) {
-      console.error('Supabase Storage upload error:', error.message);
-      // Fallback: return local URL
-      const localUrl = `/uploads/${req.file.filename}`;
-      return res.status(200).json({ url: localUrl, message: 'Guardado localmente (Supabase Storage falló).' });
-    }
-
-    // Get public URL
-    const { data: urlData } = supabase.storage
-      .from('guard-photos')
-      .getPublicUrl(fileName);
-
-    const publicUrl = urlData?.publicUrl;
-    console.log('Photo uploaded to Supabase Storage:', publicUrl);
-
-    // Clean up local file after successful upload
-    try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
-
-    res.status(200).json({ url: publicUrl, message: 'Archivo subido correctamente a la nube.' });
-  } catch (err) {
-    console.error('Upload error:', err);
-    // Fallback to local
-    const localUrl = `/uploads/${req.file.filename}`;
-    res.status(200).json({ url: localUrl, message: 'Guardado localmente (error en la nube).' });
-  }
+  const localUrl = `/uploads/${req.file.filename}`;
+  res.status(200).json({ url: localUrl, message: 'Archivo subido correctamente.' });
 });
 
 // --- Guards (Protegido por authMiddleware, filtrado por site_id) ---
 app.get('/api/guards', authMiddleware, async (req, res) => {
-  let localGuards = [];
-  try {
-    const allLocal = readJsonFile('guards.json');
-    localGuards = allLocal.filter(g => req.siteIds.includes(g.site_id));
-  } catch (e) { console.error('Error reading local guards:', e); }
-
-  let dbGuards = [];
-  try {
-    const { data, error } = await supabase.from('guards').select('*').in('site_id', req.siteIds);
-    if (!error && data) {
-      dbGuards = data;
-    }
-  } catch (err) {
-    console.error('Error reading supabase guards:', err);
-  }
-
-  // Merge lists favoring DB (or avoiding duplicates)
-  const mergedMap = new Map();
-  dbGuards.forEach(g => mergedMap.set(g.idEmpleado || g.document_id, g));
-  localGuards.forEach(g => {
-    if (!mergedMap.has(g.idEmpleado || g.document_id)) {
-      mergedMap.set(g.idEmpleado || g.document_id, g);
-    }
-  });
-
-  res.json(Array.from(mergedMap.values()));
+  const { data, error } = await supabase
+    .from('guards')
+    .select('*')
+    .in('site_id', req.siteIds)
+    .order('created_at', { ascending: false });
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data || []);
 });
 
 app.get('/api/guards/:idEmpleado', authMiddleware, async (req, res) => {
@@ -482,43 +441,19 @@ app.post('/api/guards', authMiddleware, async (req, res) => {
       site_id: req.activeSiteId
     };
 
-    // Save to guards.json
-    const guards = readJsonFile('guards.json');
-    if (guards.find(g => (g.document_id === document_id || g.idEmpleado === document_id) && g.site_id === req.activeSiteId)) {
-      return res.status(400).json({ message: 'El guardia ya existe en este sitio.' });
-    }
-    guards.push(newGuard);
-    writeJsonFile('guards.json', guards);
-    console.log('[BE] Guard saved locally:', userId, 'email:', guardEmail, 'site:', req.activeSiteId);
-
-    // Save to Supabase — solo columnas que existen en la tabla guards
-    try {
-      const sbGuard = {
-        id: userId,
-        nombre: full_name,
-        idEmpleado: document_id,
-        email: guardEmail,
-        telefono: telefono || '',
-        direccion: direccion || '',
-        area: area || '',
-        foto: guardPhoto,
-        estado: 'Fuera de servicio',
-        created_at: newGuard.created_at,
-        actividades: [],
-        site_id: req.activeSiteId
-      };
-
-      const { error: sbError } = await supabase.from('guards').insert([sbGuard]);
-      if (sbError) {
-        console.error('[BE] Error guardando guardia en Supabase:', sbError.message, '| Código:', sbError.code, '| Detalles:', sbError.details);
-      } else {
-        console.log('[BE] Guard saved to Supabase OK — email:', guardEmail);
-      }
-    } catch (sbEx) {
-      console.error('[BE] Excepción guardando en Supabase:', sbEx.message);
+    const dbGuard = {
+      ...newGuard,
+      photo_url: guardPhoto,
+      phone: telefono || '',
+      telefono: telefono || ''
+    };
+    const { data, error } = await supabase.from('guards').insert([dbGuard]).select();
+    if (error) {
+      const status = error.code === '23505' ? 400 : 500;
+      return res.status(status).json({ message: error.code === '23505' ? 'El guardia ya existe en este sitio.' : 'Error registrando guardia', error: error.message });
     }
 
-    res.status(201).json({ message: 'Guardia registrado', guard: newGuard, password: tempPassword });
+    res.status(201).json({ message: 'Guardia registrado', guard: data[0], password: tempPassword });
 
   } catch (err) {
     console.error("Guard Insert Error:", err);
@@ -538,58 +473,38 @@ app.patch('/api/guards/:idEmpleado', authMiddleware, async (req, res) => {
     updateData.foto = updateData.image_url.trim();
   }
 
-  // Cleanup non-existent DB fields from the payload
+  // Normalizar aliases usados por las distintas pantallas.
+  if (updateData.full_name && !updateData.nombre) updateData.nombre = updateData.full_name;
+  if (updateData.phone && !updateData.telefono) updateData.telefono = updateData.phone;
+  if (updateData.foto && !updateData.photo_url) updateData.photo_url = updateData.foto;
+
+  // No permitir cambios de identidad/sitio desde el frontend.
   delete updateData.site_id; // No permitir cambio de site_id
   delete updateData.full_name;
   delete updateData.phone;
   delete updateData.document_id;
-  delete updateData.is_active;
-  delete updateData.photo_url;
   delete updateData.image_url;
 
   console.log('PATCH /api/guards', idEmpleado, updateData);
 
-  // 1. Intentar actualizar con site_id del admin (idEmpleado)
+  const allowedFields = new Set(['nombre', 'email', 'area', 'telefono', 'direccion', 'estado', 'foto', 'photo_url', 'is_active', 'lat', 'lng', 'actividades']);
+  Object.keys(updateData).forEach((key) => {
+    if (!allowedFields.has(key)) delete updateData[key];
+  });
+
+  // 1. Actualizar con site_id del admin (idEmpleado)
   try {
     const { data: r1, error: e1 } = await supabase.from('guards').update(updateData).eq('idEmpleado', idEmpleado).in('site_id', req.siteIds).select();
-    if (e1) console.error('Supabase update (idEmpleado+site) failed:', e1.message);
+    if (e1) console.error('PostgreSQL update (idEmpleado+site) failed:', e1.message);
     if (r1 && r1.length > 0) return res.json(r1[0]);
   } catch (err) { console.error('Error 1:', err); }
 
-  // 2. Intentar actualizar con site_id del admin (document_id)
+  // 2. Compatibilidad con filas antiguas identificadas por document_id.
   try {
     const { data: r2, error: e2 } = await supabase.from('guards').update(updateData).eq('document_id', idEmpleado).in('site_id', req.siteIds).select();
-    if (e2) console.error('Supabase update (document_id+site) failed:', e2.message);
+    if (e2) console.error('PostgreSQL update (document_id+site) failed:', e2.message);
     if (r2 && r2.length > 0) return res.json(r2[0]);
   } catch (err) { console.error('Error 2:', err); }
-
-  // 3. Fallback: actualizar sin filtro de site_id (guardias de app móvil sin site_id)
-  try {
-    const { data: r3, error: e3 } = await supabase.from('guards').update(updateData).eq('idEmpleado', idEmpleado).select();
-    if (e3) console.error('Supabase update (idEmpleado sin site) failed:', e3.message);
-    if (r3 && r3.length > 0) return res.json(r3[0]);
-  } catch (err) { console.error('Error 3:', err); }
-
-  try {
-    const { data: r4, error: e4 } = await supabase.from('guards').update(updateData).eq('document_id', idEmpleado).select();
-    if (e4) console.error('Supabase update (document_id sin site) failed:', e4.message);
-    if (r4 && r4.length > 0) return res.json(r4[0]);
-  } catch (err) { console.error('Error 4:', err); }
-
-  // 4. Fallback local JSON (sin filtro de site_id)
-  try {
-    const guards = readJsonFile('guards.json');
-    const index = guards.findIndex(g => g.document_id === idEmpleado || g.idEmpleado === idEmpleado);
-    if (index !== -1) {
-      guards[index] = { ...guards[index], ...updateData };
-      if (updateData.nombre) guards[index].full_name = updateData.nombre;
-      if (updateData.full_name) guards[index].nombre = updateData.full_name;
-      writeJsonFile('guards.json', guards);
-      return res.json(guards[index]);
-    }
-  } catch (e) {
-    console.error('Local update failed:', e);
-  }
 
   return res.status(404).json({ message: 'Guardia no encontrado' });
 });
@@ -598,34 +513,16 @@ app.delete('/api/guards/:idEmpleado', authMiddleware, async (req, res) => {
   const idToMatch = String(req.params.idEmpleado || '').trim();
   console.log(`[BE] Baja guardia ID: "${idToMatch}" sites: [${req.siteIds}]`);
 
-  // 1. Borrado en JSON Local (solo de sites del admin)
+  // Borrado persistente en PostgreSQL.
   try {
-    let guards = readJsonFile('guards.json');
-    const initialCount = guards.length;
-
-    guards = guards.filter(g => {
-      const docId = String(g.document_id || '').trim();
-      const empId = String(g.idEmpleado || '').trim();
-      const isMatch = docId === idToMatch || empId === idToMatch;
-      const isOwned = req.siteIds.includes(g.site_id);
-      return !(isMatch && isOwned);
-    });
-
-    if (guards.length < initialCount) {
-      writeJsonFile('guards.json', guards);
-      return res.json({ message: 'Guardia eliminado correctamente.' });
+    let result = await supabase.from('guards').delete().eq('idEmpleado', idToMatch).in('site_id', req.siteIds).select();
+    if (result.error) return res.status(500).json({ message: 'Error al eliminar', error: result.error.message });
+    if (!result.data?.length) {
+      result = await supabase.from('guards').delete().eq('document_id', idToMatch).in('site_id', req.siteIds).select();
     }
-  } catch (e) {
-    console.error('[BE] ERROR en borrado local:', e);
-  }
-
-  // 2. Fallback a Supabase
-  try {
-    const { error } = await supabase.from('guards').delete().eq('document_id', idToMatch).in('site_id', req.siteIds);
-    if (!error) {
-      return res.json({ message: 'Guardia eliminado correctamente (Nube)' });
-    }
-    return res.status(500).json({ message: 'Error al eliminar', error: error.message });
+    if (result.error) return res.status(500).json({ message: 'Error al eliminar', error: result.error.message });
+    if (result.data?.length) return res.json({ message: 'Guardia eliminado correctamente.' });
+    return res.status(404).json({ message: 'Guardia no encontrado.' });
   } catch (err) {
     return res.status(500).json({ message: 'Excepción al eliminar', error: err.message });
   }
@@ -633,119 +530,66 @@ app.delete('/api/guards/:idEmpleado', authMiddleware, async (req, res) => {
 
 // --- Admins ---
 app.get('/api/admins/:email', async (req, res) => {
-  let adminUser = null;
-
-  try {
-    const { data, error } = await supabase.from('admins').select('*').eq('email', req.params.email).single();
-    if (!error && data) {
-      adminUser = data;
-    }
-  } catch (err) {
-    console.warn('Supabase admin fetch failed, trying local:', err);
-  }
-
-  if (!adminUser) {
-    const admins = readJsonFile('admins.json');
-    adminUser = admins.find(a => a.email === req.params.email);
-  }
-
+  const { data: adminUser, error } = await supabase.from('admins').select('*').ilike('email', req.params.email).maybeSingle();
+  if (error) return res.status(500).json({ message: 'Error consultando administrador.', error: error.message });
   if (!adminUser) return res.status(404).json({ message: 'Admin no encontrado' });
-  res.json(adminUser);
+  const { password, ...safeAdmin } = adminUser;
+  res.json(safeAdmin);
 });
 
 app.post('/api/register-admin', async (req, res) => {
-  console.log('[BE] Registering admin (LOCAL JSON MODE):', req.body.email);
+  const fullName = String(req.body?.fullName || req.body?.full_name || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const generatedPassword = req.body?.password ? null : Math.random().toString(36).slice(-8);
+  const password = String(req.body?.password || generatedPassword || '').trim();
 
-  const newUser = {
-    fullName: req.body.fullName,
-    email: req.body.email,
-    password: req.body.password,
-    companyName: req.body.companyName,
-    location: req.body.location || req.body.street,
-    lat: req.body.lat,
-    lng: req.body.lng,
-    zone: req.body.zone
+  if (!fullName || !email || !password) {
+    return res.status(400).json({ message: 'Nombre, email y contraseña son requeridos.' });
+  }
+
+  const newProfile = {
+    id: crypto.randomUUID(),
+    full_name: fullName,
+    email,
+    password,
+    company_name: req.body?.companyName || req.body?.company_name || null,
+    location: req.body?.location || req.body?.street || null,
+    lat: req.body?.lat ?? null,
+    lng: req.body?.lng ?? null,
+    zone: req.body?.zone ?? null,
+    document_id: `ADMIN-${Date.now()}`,
+    role: 'admin',
+    plan: req.body?.plan || 'Básico',
+    is_active: true
   };
 
-  // 1. Auto-generate password if not provided
-  let generatedPassword = null;
-  if (!newUser.password) {
-    generatedPassword = Math.random().toString(36).slice(-8);
-    newUser.password = generatedPassword;
-  }
-
-  try {
-    // 2. LOCAL JSON STORAGE ONLY (Bypassing Supabase)
-    const userId = 'ADMIN-LOCAL-' + Date.now();
-
-    // Construct profile object
-    const newProfile = {
-      id: userId,
-      full_name: newUser.fullName,
-      email: newUser.email,
-      password: newUser.password, // Storing plain text password locally as requested
-      companyName: newUser.companyName,
-      location: newUser.location,
-      lat: newUser.lat,
-      lng: newUser.lng,
-      zone: newUser.zone,
-      document_id: 'ADMIN-' + Date.now(),
-      role: 'admin',
-      plan: req.body.plan || 'Básico',
-      is_active: true,
-      created_at: new Date().toISOString()
-    };
-
-    // Save to admins.json
-    const admins = readJsonFile('admins.json');
-
-    // Check if exists
-    if (admins.find(a => a.email === newUser.email)) {
-      return res.status(400).json({ message: 'El usuario ya existe (Local).' });
-    }
-
-    admins.push(newProfile);
-    writeJsonFile('admins.json', admins);
-
-    console.log('[BE] Admin saved locally:', userId);
-
-    // Auto-crear membership en el site por defecto
-    const DEFAULT_SITE_ID = '00000000-0000-0000-0000-000000000001';
-    try {
-      await supabase.from('site_memberships').upsert({
-        user_id: userId,
-        site_id: DEFAULT_SITE_ID,
-        role: 'admin',
-        is_active: true
-      }, { onConflict: 'user_id,site_id' });
-      console.log('[BE] Membership creada para admin:', userId);
-    } catch (memErr) {
-      console.warn('[BE] Error creando membership:', memErr.message);
-    }
-
-    // (Optional) Send simulated email logic
-    try {
-      const emails = readJsonFile('emails.json');
-      emails.push({
-        to: newUser.email,
-        subject: 'Bienvenido a TIRESIS - Credenciales de Acceso',
-        body: `Hola ${newUser.fullName}, tu contraseña es: ${newUser.password}`,
-        password: newUser.password,
-        date: new Date().toISOString()
-      });
-      writeJsonFile('emails.json', emails);
-    } catch (e) { console.error("Error logging email:", e); }
-
-    return res.status(201).json({
-      message: 'Admin registrado exitosamente (Modo Local)',
-      user: { ...newProfile, email: newUser.email },
-      password: generatedPassword || newUser.password
+  const { data, error } = await supabase.from('admins').insert([newProfile]).select().single();
+  if (error) {
+    const status = error.code === '23505' ? 400 : 500;
+    return res.status(status).json({
+      message: error.code === '23505' ? 'El usuario ya existe.' : 'Error registrando al administrador.',
+      error: error.message
     });
-
-  } catch (err) {
-    console.error('Registration Exception:', err);
-    return res.status(500).json({ message: 'Error interno del servidor.', error: err.message });
   }
+
+  const membership = await supabase.from('site_memberships').upsert({
+    user_id: data.id,
+    site_id: DEFAULT_SITE_ID,
+    role: 'admin',
+    is_active: true
+  }, { onConflict: 'user_id,site_id' }).select();
+
+  if (membership.error) {
+    await supabase.from('admins').delete().eq('id', data.id);
+    return res.status(500).json({ message: 'No se pudo asignar el sitio al administrador.', error: membership.error.message });
+  }
+
+  const { password: _password, ...safeProfile } = data;
+  return res.status(201).json({
+    message: 'Administrador registrado exitosamente.',
+    user: safeProfile,
+    password: generatedPassword || undefined
+  });
 });
 
 app.post('/api/login', async (req, res) => {
@@ -756,140 +600,48 @@ app.post('/api/login', async (req, res) => {
     return res.status(400).json({ message: 'Email y contrase�a son requeridos' });
   }
 
-  const DEFAULT_SITE_ID = '00000000-0000-0000-0000-000000000001';
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const { data: adminRows, error: adminError } = await supabase
+    .from('admins')
+    .select('*')
+    .ilike('email', email)
+    .limit(1);
 
-  let adminUser = null;
-  let authSession = null;
-  let authUser = null;
-
-  // 1) Login local
-  try {
-    const admins = readJsonFile('admins.json');
-    adminUser = admins.find(a =>
-      String(a?.email || '').trim().toLowerCase() === email
-      && String(a?.password || '').trim() === password
-    ) || null;
-  } catch (e) {
-    console.error('[Login] Error reading local admins:', e.message);
-  }
-
-  // 2) Login por tabla admins en Supabase
-  if (!adminUser) {
-    try {
-      const { data, error } = await supabase
-        .from('admins')
-        .select('*')
-        .ilike('email', email)
-        .limit(20);
-
-      if (!error && Array.isArray(data)) {
-        adminUser = data.find(a => String(a?.password || '').trim() === password) || null;
-      }
-    } catch (err) {
-      console.warn('[Login] Supabase admins check failed:', err.message);
-    }
-  }
-
-  // 3) Fallback por Supabase Auth
-  if (!adminUser) {
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (!error && data?.user) {
-        authSession = data.session || null;
-        authUser = data.user;
-
-        const { data: dbAdmins, error: dbAdminsError } = await supabase
-          .from('admins')
-          .select('*')
-          .ilike('email', email)
-          .limit(1);
-
-        if (!dbAdminsError && Array.isArray(dbAdmins) && dbAdmins[0]) {
-          adminUser = dbAdmins[0];
-        }
-      }
-    } catch (err) {
-      console.warn('[Login] Supabase Auth check failed:', err.message);
-    }
-  }
-
-  // 4) Si Auth pas� pero no existe perfil admin, bootstrap local para no romper el flujo
-  if (!adminUser && authUser) {
-    const inferredName =
-      authUser.user_metadata?.full_name
-      || authUser.user_metadata?.name
-      || authUser.email?.split('@')[0]
-      || 'Administrador';
-
-    adminUser = {
-      id: authUser.id,
-      full_name: inferredName,
-      email: authUser.email || email,
-      role: 'admin',
-      plan: 'B�sico',
-      created_at: new Date().toISOString()
-    };
-
-    try {
-      const admins = readJsonFile('admins.json');
-      const alreadyExists = admins.some(a => String(a?.email || '').trim().toLowerCase() === email);
-      if (!alreadyExists) {
-        admins.push({ ...adminUser, password });
-        writeJsonFile('admins.json', admins);
-      }
-    } catch (e) {
-      console.warn('[Login] Could not persist local bootstrap admin:', e.message);
-    }
-  }
-
-  if (!adminUser) {
+  if (adminError) return res.status(500).json({ message: 'Error consultando credenciales.', error: adminError.message });
+  const adminUser = adminRows?.[0];
+  if (!adminUser || String(adminUser.password) !== password || adminUser.is_active === false) {
     return res.status(401).json({ message: 'Credenciales incorrectas' });
   }
 
-  // 5) Obtener sites del admin. Si falla, usar sitio por defecto.
+  // Obtener sites del admin. Si falta la relación, crear el sitio demo.
   let sites = [{ id: DEFAULT_SITE_ID, name: 'Sitio principal' }];
-  try {
-    if (uuidRegex.test(adminUser.id)) {
-      const { data: memberships, error: membershipsError } = await supabase
-        .from('site_memberships')
-        .select('site_id, sites(id, name)')
-        .eq('user_id', adminUser.id)
-        .eq('is_active', true);
+  const { data: memberships, error: membershipsError } = await supabase
+    .from('site_memberships')
+    .select('site_id, sites(id, name)')
+    .eq('user_id', adminUser.id)
+    .eq('is_active', true);
 
-      if (!membershipsError && Array.isArray(memberships) && memberships.length > 0) {
-        sites = memberships.map(m => m.sites || { id: m.site_id });
-      } else {
-        try {
-          await supabase
-            .from('site_memberships')
-            .upsert(
-              [{ user_id: adminUser.id, site_id: DEFAULT_SITE_ID, is_active: true }],
-              { onConflict: 'user_id,site_id' }
-            );
-        } catch (upsertErr) {
-          console.warn('[Login] Membership bootstrap failed:', upsertErr.message);
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[Login] Could not fetch sites, using default:', e.message);
+  if (!membershipsError && memberships?.length) {
+    sites = memberships.map((membership) => membership.sites || { id: membership.site_id });
+  } else if (!membershipsError) {
+    await supabase.from('site_memberships').upsert(
+      [{ user_id: adminUser.id, site_id: DEFAULT_SITE_ID, role: 'admin', is_active: true }],
+      { onConflict: 'user_id,site_id' }
+    );
   }
 
   res.json({
     message: 'Login exitoso',
-    session: authSession || undefined,
     admin: {
       id: adminUser.id,
-      name: adminUser.fullName || adminUser.full_name || adminUser.name || '',
+      name: adminUser.full_name || '',
       email: adminUser.email,
-      location: adminUser.location || adminUser.street,
-      companyName: adminUser.companyName,
+      location: adminUser.location,
+      companyName: adminUser.company_name,
       lat: adminUser.lat,
       lng: adminUser.lng,
       zone: adminUser.zone,
       role: adminUser.role || 'admin',
-      plan: adminUser.plan || 'B�sico',
+      plan: adminUser.plan || 'Básico',
       sites
     }
   });
@@ -899,9 +651,21 @@ app.patch('/api/admins/update', async (req, res) => {
   const { email, ...updates } = req.body;
   if (!email) return res.status(400).json({ message: 'Email requerido' });
 
+  if (updates.fullName && !updates.full_name) updates.full_name = updates.fullName;
+  if (updates.companyName && !updates.company_name) updates.company_name = updates.companyName;
+  delete updates.fullName;
+  delete updates.companyName;
+  delete updates.id;
+  delete updates.role;
+  delete updates.password;
+  const allowed = new Set(['full_name', 'company_name', 'location', 'lat', 'lng', 'zone', 'plan']);
+  Object.keys(updates).forEach((key) => { if (!allowed.has(key)) delete updates[key]; });
+
   const { data, error } = await supabase.from('admins').update(updates).eq('email', email).select();
   if (error) return res.status(500).json({ message: 'Error actualizando admin', error: error.message });
-  res.json({ message: 'Administrador actualizado', admin: data[0] });
+  if (!data?.length) return res.status(404).json({ message: 'Administrador no encontrado' });
+  const { password, ...safeAdmin } = data[0];
+  res.json({ message: 'Administrador actualizado', admin: safeAdmin });
 });
 
 /**
@@ -911,105 +675,60 @@ app.post('/api/upgrade-admin-plan', async (req, res) => {
   const { email, plan } = req.body;
   if (!email || !plan) return res.status(400).json({ message: 'Email y Plan son requeridos.' });
 
-  try {
-    const admins = readJsonFile('admins.json');
-    const adminIndex = admins.findIndex(a => a.email === email);
-
-    if (adminIndex !== -1) {
-      admins[adminIndex].plan = plan;
-      writeJsonFile('admins.json', admins);
-      console.log(`[BE] Plan actualizado a ${plan} para:`, email);
-      
-      // Sincronizar con Supabase si existe allí
-      try {
-        await supabase.from('admins').update({ plan }).eq('email', email);
-      } catch (e) { /* silent sync error */ }
-
-      return res.json({ ok: true, message: `Plan actualizado exitosamente a ${plan}` });
-    }
-
-    return res.status(404).json({ ok: false, message: 'Administrador no encontrado.' });
-  } catch (err) {
-    return res.status(500).json({ ok: false, message: 'Error al actualizar el plan.', error: err.message });
-  }
+  const { data, error } = await supabase.from('admins').update({ plan }).ilike('email', email).select();
+  if (error) return res.status(500).json({ ok: false, message: 'Error al actualizar el plan.', error: error.message });
+  if (!data?.length) return res.status(404).json({ ok: false, message: 'Administrador no encontrado.' });
+  return res.json({ ok: true, message: `Plan actualizado exitosamente a ${plan}` });
 });
 
 // --- Cameras (filtrado por site_id) ---
 app.get('/api/cameras', authMiddleware, async (req, res) => {
-  try {
-    const cameras = readCameras(req.siteIds);
-    res.json(cameras);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const { data, error } = await supabase.from('cameras').select('*').in('site_id', req.siteIds).order('created_at', { ascending: false });
+  if (error) return res.status(500).json({ error: error.message });
+  res.json((data || []).map((camera) => normalizeCamera(camera)));
 });
 
 app.post('/api/cameras', authMiddleware, async (req, res) => {
-  try {
-    const cameras = readCameras();
-    const camera = buildCameraFromPayload(req.body, null, req.activeSiteId);
-    cameras.push(camera);
-    writeCameras(cameras);
-    res.status(201).json({ message: 'Cámara registrada', camera });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const camera = buildCameraFromPayload(req.body, null, req.activeSiteId);
+  const { data, error } = await supabase.from('cameras').insert([cameraToDatabase(camera)]).select();
+  if (error) return res.status(error.code === '23505' ? 400 : 500).json({ error: error.message });
+  res.status(201).json({ message: 'Cámara registrada', camera: normalizeCamera(data[0]) });
 });
 
 app.patch('/api/cameras/:id', authMiddleware, async (req, res) => {
-  try {
-    const cameras = readCameras();
-    const index = cameras.findIndex((camera) => camera.id === req.params.id && req.siteIds.includes(camera.site_id));
+  const current = await supabase.from('cameras').select('*').eq('id', req.params.id).in('site_id', req.siteIds).maybeSingle();
+  if (current.error) return res.status(500).json({ error: current.error.message });
+  if (!current.data) return res.status(404).json({ error: 'Cámara no encontrada' });
 
-    if (index === -1) {
-      return res.status(404).json({ error: 'Cámara no encontrada' });
-    }
-
-    const updatedCamera = buildCameraFromPayload(req.body, cameras[index], cameras[index].site_id);
-    cameras[index] = updatedCamera;
-    writeCameras(cameras);
-
-    res.json(updatedCamera);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const updatedCamera = buildCameraFromPayload(req.body, normalizeCamera(current.data), current.data.site_id);
+  const result = await supabase.from('cameras').update(cameraToDatabase(updatedCamera)).eq('id', req.params.id).in('site_id', req.siteIds).select();
+  if (result.error) return res.status(500).json({ error: result.error.message });
+  res.json(normalizeCamera(result.data[0]));
 });
 
 app.delete('/api/cameras/:id', authMiddleware, async (req, res) => {
-  try {
-    const cameras = readCameras();
-    const camera = cameras.find((item) => item.id === req.params.id && req.siteIds.includes(item.site_id));
-
-    if (!camera) {
-      return res.status(404).json({ error: 'Cámara no encontrada' });
-    }
-
-    const filtered = cameras.filter((item) => item.id !== req.params.id);
-    writeCameras(filtered);
-    cameraStreamManager.stopStream(req.params.id, 'primary');
-    cameraStreamManager.stopStream(req.params.id, 'left');
-    cameraStreamManager.stopStream(req.params.id, 'right');
-
-    res.json({ message: 'Cámara eliminada' });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const { data, error } = await supabase.from('cameras').delete().eq('id', req.params.id).in('site_id', req.siteIds).select();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data?.length) return res.status(404).json({ error: 'Cámara no encontrada' });
+  cameraStreamManager.stopStream(req.params.id, 'primary');
+  cameraStreamManager.stopStream(req.params.id, 'left');
+  cameraStreamManager.stopStream(req.params.id, 'right');
+  res.json({ message: 'Cámara eliminada' });
 });
 
 app.get('/api/public/cameras', async (req, res) => {
-  try {
-    const siteId = req.query.site_id || DEFAULT_SITE_ID;
-    const cameras = readCameras([siteId]).filter((camera) => camera.activa);
-    res.json(cameras);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const siteId = req.query.site_id || DEFAULT_SITE_ID;
+  const { data, error } = await supabase.from('cameras').select('*').eq('site_id', siteId).eq('activa', true);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json((data || []).map((camera) => normalizeCamera(camera)));
 });
 
 app.get('/api/public/camera-streams/:cameraId/:profile/:file', async (req, res) => {
   try {
     const siteId = req.query.site_id || DEFAULT_SITE_ID;
-    const camera = readCameras([siteId]).find((item) => item.id === req.params.cameraId);
+    const { data: cameraRow, error: cameraError } = await supabase.from('cameras').select('*').eq('site_id', siteId).eq('id', req.params.cameraId).maybeSingle();
+    if (cameraError) return res.status(500).json({ error: cameraError.message });
+    const camera = cameraRow ? normalizeCamera(cameraRow) : null;
 
     if (!camera) {
       return res.status(404).json({ error: 'Cámara no encontrada' });
@@ -1056,7 +775,10 @@ async function attachReportEvidenceUrls(reports) {
     .filter(Boolean);
 
   if (reportIds.length === 0) {
-    return reports.map(report => ({ ...report, evidence_urls: [] }));
+    return reports.map(report => ({
+      ...report,
+      evidence_urls: Array.isArray(report.evidence_urls) ? report.evidence_urls : []
+    }));
   }
 
   try {
@@ -1072,7 +794,10 @@ async function attachReportEvidenceUrls(reports) {
     const evidenceIds = [...new Set((reportEvidenceLinks || []).map(link => link.evidence_id).filter(Boolean))];
 
     if (evidenceIds.length === 0) {
-      return reports.map(report => ({ ...report, evidence_urls: [] }));
+      return reports.map(report => ({
+        ...report,
+        evidence_urls: Array.isArray(report.evidence_urls) ? report.evidence_urls : []
+      }));
     }
 
     const { data: evidences, error: evidencesError } = await supabase
@@ -1104,11 +829,17 @@ async function attachReportEvidenceUrls(reports) {
 
     return reports.map(report => ({
       ...report,
-      evidence_urls: reportEvidenceMap.get(report.id) || []
+      evidence_urls: [...new Set([
+        ...(Array.isArray(report.evidence_urls) ? report.evidence_urls : []),
+        ...(reportEvidenceMap.get(report.id) || [])
+      ])]
     }));
   } catch (error) {
     console.error('Error attaching report evidence URLs:', error.message || error);
-    return reports.map(report => ({ ...report, evidence_urls: [] }));
+    return reports.map(report => ({
+      ...report,
+      evidence_urls: Array.isArray(report.evidence_urls) ? report.evidence_urls : []
+    }));
   }
 }
 
@@ -1125,22 +856,35 @@ app.post('/api/reports', authMiddleware, async (req, res) => {
   const report = { ...req.body, site_id: req.activeSiteId };
   if (!report.id) report.id = Date.now().toString();
 
-  const { error } = await supabase.from('reports').insert([report]);
+  const allowed = new Set([
+    'id', 'site_id', 'shift_id', 'report_type_id', 'status_id', 'priority_id',
+    'location_id', 'gps_lat', 'gps_lng', 'short_description', 'created_by_guard_id',
+    'evidence_urls', 'detalles', 'fechaHora', 'origen', 'tipo', 'sitioArea', 'estado',
+    'created_at', 'closed_at'
+  ]);
+  Object.keys(report).forEach((key) => { if (!allowed.has(key)) delete report[key]; });
+
+  const { data, error } = await supabase.from('reports').insert([report]).select();
   if (error) return res.status(500).json({ error: error.message });
-  res.status(201).json({ message: 'Reporte registrado', report });
+  res.status(201).json({ message: 'Reporte registrado', report: data[0] });
 });
 
 app.patch('/api/reports/:id', authMiddleware, async (req, res) => {
   const updateData = { ...req.body };
   delete updateData.site_id;
-  const { error } = await supabase.from('reports').update(updateData).eq('id', req.params.id).in('site_id', req.siteIds);
+  delete updateData.id;
+  const allowed = new Set(['report_type_id', 'status_id', 'priority_id', 'location_id', 'gps_lat', 'gps_lng', 'short_description', 'evidence_urls', 'detalles', 'fechaHora', 'origen', 'tipo', 'sitioArea', 'estado', 'closed_at']);
+  Object.keys(updateData).forEach((key) => { if (!allowed.has(key)) delete updateData[key]; });
+  const { data, error } = await supabase.from('reports').update(updateData).eq('id', req.params.id).in('site_id', req.siteIds).select();
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ ...updateData });
+  if (!data?.length) return res.status(404).json({ message: 'Reporte no encontrado' });
+  res.json(data[0]);
 });
 
 app.delete('/api/reports/:id', authMiddleware, async (req, res) => {
-  const { error } = await supabase.from('reports').delete().eq('id', req.params.id).in('site_id', req.siteIds);
+  const { data, error } = await supabase.from('reports').delete().eq('id', req.params.id).in('site_id', req.siteIds).select();
   if (error) return res.status(500).json({ error: error.message });
+  if (!data?.length) return res.status(404).json({ message: 'Reporte no encontrado' });
   res.json({ message: 'Reporte eliminado' });
 });
 
@@ -1912,22 +1656,33 @@ app.post('/api/entries-exits', authMiddleware, async (req, res) => {
   const entry = { ...req.body, site_id: req.activeSiteId };
   if (!entry.id) entry.id = 'EE' + Date.now().toString();
 
-  const { error } = await supabase.from('entries_exits').insert([entry]);
+  const allowed = new Set(['id', 'site_id', 'fechaHora', 'tipo', 'descripcion', 'idRelacionado', 'categoria', 'photo_url', 'evidence_url', 'image_url', 'detalles', 'created_at']);
+  Object.keys(entry).forEach((key) => { if (!allowed.has(key)) delete entry[key]; });
+
+  const { data, error } = await supabase.from('entries_exits').insert([entry]).select();
   if (error) return res.status(500).json({ error: error.message });
-  res.status(201).json({ message: 'Registro guardado', entry });
+  res.status(201).json({ message: 'Registro guardado', entry: data[0] });
 });
 
 app.patch('/api/entries-exits/:id', authMiddleware, async (req, res) => {
-  const updateData = { ...req.body };
+  const source = req.body?._rawDBData && typeof req.body._rawDBData === 'object'
+    ? { ...req.body._rawDBData, ...req.body }
+    : { ...req.body };
+  const updateData = { ...source };
   delete updateData.site_id;
-  const { error } = await supabase.from('entries_exits').update(updateData).eq('id', req.params.id).in('site_id', req.siteIds);
+  delete updateData.id;
+  const allowed = new Set(['fechaHora', 'tipo', 'descripcion', 'idRelacionado', 'categoria', 'photo_url', 'evidence_url', 'image_url', 'detalles']);
+  Object.keys(updateData).forEach((key) => { if (!allowed.has(key)) delete updateData[key]; });
+  const { data, error } = await supabase.from('entries_exits').update(updateData).eq('id', req.params.id).in('site_id', req.siteIds).select();
   if (error) return res.status(500).json({ error: error.message });
-  res.json(updateData);
+  if (!data?.length) return res.status(404).json({ message: 'Registro no encontrado' });
+  res.json(data[0]);
 });
 
 app.delete('/api/entries-exits/:id', authMiddleware, async (req, res) => {
-  const { error } = await supabase.from('entries_exits').delete().eq('id', req.params.id).in('site_id', req.siteIds);
+  const { data, error } = await supabase.from('entries_exits').delete().eq('id', req.params.id).in('site_id', req.siteIds).select();
   if (error) return res.status(500).json({ error: error.message });
+  if (!data?.length) return res.status(404).json({ message: 'Registro no encontrado' });
   res.json({ message: 'Registro eliminado' });
 });
 
@@ -2043,18 +1798,11 @@ app.get("/api/stripe/payment-status/:paymentIntentId", async (req, res) => {
  */
 async function updateAdminPlanStatus(email, plan) {
   try {
-    const admins = readJsonFile('admins.json');
-    const adminIndex = admins.findIndex(a => a.email === email);
-    if (adminIndex !== -1) {
-      admins[adminIndex].plan = plan;
-      writeJsonFile('admins.json', admins);
-      console.log(`[PLAN-SYNC] Plan ${plan} activado para ${email}`);
-      try {
-        await supabase.from('admins').update({ plan }).eq('email', email);
-      } catch (e) { /* silent supabase sync error */ }
-      return true;
-    }
-    return false;
+    const { data, error } = await supabase.from('admins').update({ plan }).ilike('email', email).select();
+    if (error) throw new Error(error.message);
+    if (!data?.length) return false;
+    console.log(`[PLAN-SYNC] Plan ${plan} activado para ${email}`);
+    return true;
   } catch (err) {
     console.error('[PLAN-UPDATE-ERROR]', err.message);
     return false;
@@ -2109,6 +1857,17 @@ app.post(
 // ────────────────────────────────────────────────────────────────────────────
 // NOTE: /api/notifications routes are defined above at line 1507+
 // ────────────────────────────────────────────────────────────────────────────
+
+// Servir el build Angular desde el mismo servicio de Railway.
+const angularBrowserDir = path.join(__dirname, 'dist', 'seguridad', 'browser');
+const angularIndex = path.join(angularBrowserDir, 'index.html');
+if (fs.existsSync(angularIndex)) {
+  app.use(express.static(angularBrowserDir));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+    return res.sendFile(angularIndex);
+  });
+}
 
 process.on('uncaughtException', (err) => {
   cameraStreamManager.stopAll();

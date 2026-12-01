@@ -1,7 +1,7 @@
 node_modules
 dist
-.git
 .angular
-.vscode
-data/uploads/*
-!data/uploads/.gitkeep
+.git
+.env
+*.log
+server_crash.log

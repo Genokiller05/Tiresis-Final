@@ -1,13 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
-import { JsonStorage } from './json-storage';
+import { JsonStorageService } from './json-storage.service';
 
-describe('JsonStorage', () => {
-  let service: JsonStorage;
+describe('JsonStorageService', () => {
+  let service: JsonStorageService;
 
   beforeEach(() => {
     TestBed.configureTestingModule({});
-    service = TestBed.inject(JsonStorage);
+    service = TestBed.inject(JsonStorageService);
   });
 
   it('should be created', () => {

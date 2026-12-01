@@ -878,7 +878,7 @@ export class AdminRegisterComponent implements OnInit {
         
         if (currentUser && currentUser.email === userData.email) {
             // Lógica de UPGRADE para usuario existente
-            this.http.post<any>('http://localhost:3000/api/upgrade-admin-plan', { 
+            this.http.post<any>(`${this.apiUrl}/upgrade-admin-plan`, {
                 email: userData.email, 
                 plan: userData.plan 
             }).subscribe({

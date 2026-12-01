@@ -9,28 +9,12 @@
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const database = require('../database/postgres');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const DEFAULT_SITE_ID = '00000000-0000-0000-0000-000000000001';
 
-const supabaseUrl = process.env.SUPABASE_URL || 'https://uwhlbpaabyfoomnlkktt.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_KEY;
-
-if (!supabaseServiceKey) {
-  console.warn('[Auth Middleware] WARNING: SUPABASE_SERVICE_KEY not found.');
-}
-
-let supabase;
-try {
-  if (supabaseUrl && supabaseUrl.startsWith('http')) {
-    supabase = createClient(supabaseUrl, supabaseServiceKey || 'placeholder');
-  } else {
-    console.error('[Auth Middleware] Invalid SUPABASE_URL:', supabaseUrl);
-  }
-} catch (err) {
-  console.error('[Auth Middleware] Supabase init error:', err.message);
-}
+const supabase = database;
 
 const readJsonFile = (filename) => {
   try {
@@ -113,13 +97,13 @@ const authMiddleware = async (req, res, next) => {
   const admins = readJsonFile('admins.json');
   adminExists = admins.find(a => a.id === adminId);
 
-  // 2) Supabase admin lookup (UUID only)
+  // 2) PostgreSQL admin lookup (UUID only)
   if (!adminExists) {
     if (uuidRegex.test(adminId)) {
       try {
         const { data, error } = await supabase
           .from('admins')
-          .select('id, email, fullName, plan')
+          .select('id, email, full_name, plan')
           .eq('id', adminId)
           .single();
 

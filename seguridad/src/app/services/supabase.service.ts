@@ -1,26 +1,44 @@
 import { Injectable } from '@angular/core';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://uwhlbpaabyfoomnlkktt.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_NSjbMGGFrJYYtMhCPXUOhw_NkqzT6sK';
-
-@Injectable({
-  providedIn: 'root'
-})
-export class SupabaseService {
-  private supabase: SupabaseClient;
-
-  constructor() {
-    this.supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: {
-        persistSession: false, // Prevents internal storage sync/NavigatorLock issues
-        autoRefreshToken: true,
-        detectSessionInUrl: false
-      }
-    });
+/**
+ * Adaptador mínimo de eventos para la versión Railway/PostgreSQL.
+ * Los datos del panel siempre se consultan por la API REST; este canal conserva
+ * la interfaz que usan los componentes sin conectarse al proyecto Supabase viejo.
+ */
+class NoopRealtimeChannel {
+  on(_event: string, _filter: unknown, _callback: (payload: unknown) => void): this {
+    return this;
   }
 
-  get client(): SupabaseClient {
-    return this.supabase;
+  subscribe(callback?: (status: string, error?: Error) => void): this {
+    queueMicrotask(() => callback?.('SUBSCRIBED'));
+    return this;
+  }
+
+  unsubscribe(): Promise<string> {
+    return Promise.resolve('ok');
+  }
+
+  presenceState(): Record<string, unknown> {
+    return {};
+  }
+}
+
+class RailwayDataClient {
+  channel(_name: string): NoopRealtimeChannel {
+    return new NoopRealtimeChannel();
+  }
+
+  removeChannel(channel: NoopRealtimeChannel): Promise<string> {
+    return channel.unsubscribe();
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class SupabaseService {
+  private readonly railwayClient = new RailwayDataClient();
+
+  get client(): RailwayDataClient {
+    return this.railwayClient;
   }
 }

@@ -1,59 +1,60 @@
-# Seguridad
+# Panel administrativo TIRESIS
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.0.0.
+Aplicación Angular 21 con API Express y PostgreSQL, preparada para desplegarse en Railway.
 
-## Development server
+## Configuración local
 
-To start a local development server, run:
-
-```bash
-ng serve
+```powershell
+npm ci
+Copy-Item .env.example .env
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+Edite `.env` y configure una conexión PostgreSQL válida:
 
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
+```dotenv
+DATABASE_URL=postgresql://postgres:password@localhost:5432/tiresis
+DB_SSL=false
+PORT=3000
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+Para la referencia privada interna de Railway use `DB_SSL=false`. Para una conexión remota que exija TLS, omita esa variable.
 
-```bash
-ng generate --help
+## Base de datos
+
+```powershell
+npm run db:migrate
+npm run test:database
 ```
 
-## Building
+La migración es idempotente y está en `database/schema.sql`.
 
-To build the project run:
+## Desarrollo
 
-```bash
-ng build
+Ejecute la API y Angular en terminales separadas:
+
+```powershell
+npm run start:server
+npm start
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+El panel estará en `http://localhost:4200` y la API en `http://localhost:3000`.
 
-## Running unit tests
+## Producción
 
-To execute unit tests with the [Karma](https://karma-runner.github.io) test runner, use the following command:
-
-```bash
-ng test
+```powershell
+npm run build
+npm run start:prod
 ```
 
-## Running end-to-end tests
+En producción, Express sirve los archivos compilados de Angular. El `Dockerfile` realiza estas operaciones automáticamente y usa el puerto entregado por Railway.
 
-For end-to-end (e2e) testing, run:
+## Pruebas
 
-```bash
-ng e2e
+```powershell
+npm run test:database
+npm run test:api
+npm test -- --watch=false
+npm run build
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Las dos primeras pruebas emplean PostgreSQL embebido y no modifican la base configurada en `.env`.

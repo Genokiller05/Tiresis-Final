@@ -1,10 +1,12 @@
 import { Injectable, Inject, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { environment } from '../../environments/environment';
 
 @Injectable({
   providedIn: 'root'
 })
 export class JsonStorageService {
+  private readonly apiUrl = environment.apiUrl;
 
   constructor(@Inject(PLATFORM_ID) private platformId: Object) { }
 
@@ -129,7 +131,7 @@ export class JsonStorageService {
       // Cargar guardias desde el archivo JSON de forma síncrona usando fetch
       if (!this.getData('guards')) {
         try {
-          fetch('http://localhost:3000/api/guards')
+          fetch(`${this.apiUrl}/guards`)
             .then(response => response.json())
             .then(guardData => {
               this.setData('guards', guardData);

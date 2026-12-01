@@ -7,6 +7,7 @@ import { GeocodingService } from '../../services/geocoding.service';
 import { ActivatedRoute } from '@angular/router';
 import { ReportService } from '../../services/report.service';
 import { SupabaseService } from '../../services/supabase.service';
+import { environment } from '../../../environments/environment';
 
 @Component({
   selector: 'app-mapa',
@@ -17,6 +18,8 @@ import { SupabaseService } from '../../services/supabase.service';
 })
 export class MapaComponent implements OnInit, OnDestroy {
   public console = console;
+  private readonly apiUrl = environment.apiUrl;
+  private readonly apiBaseUrl = environment.apiUrl.replace(/\/api$/, '');
 
   private map: any;
   private isMapReady: boolean = false;
@@ -117,7 +120,7 @@ export class MapaComponent implements OnInit, OnDestroy {
     const userId = userProfile?.idEmpleado || userProfile?.document_id || userProfile?.id;
     if (!userId) return;
 
-    this.http.get<any[]>(`http://localhost:3000/api/notifications/${userId}`).subscribe({
+    this.http.get<any[]>(`${this.apiUrl}/notifications/${userId}`).subscribe({
       next: (notifs) => {
         // Filter for the latest pending notification
         const pending = notifs.filter(n => n.status === 'pending')[0];
@@ -128,7 +131,7 @@ export class MapaComponent implements OnInit, OnDestroy {
   }
 
   public acknowledgeNotification(notifId: string) {
-    this.http.patch(`http://localhost:3000/api/notifications/${notifId}/acknowledge`, {}).subscribe({
+    this.http.patch(`${this.apiUrl}/notifications/${notifId}/acknowledge`, {}).subscribe({
       next: () => {
         this.pendingNotification = null;
         this.refreshGuardMarkers(); // Refresh to show green color
@@ -140,7 +143,7 @@ export class MapaComponent implements OnInit, OnDestroy {
 
   private loadGuards() {
     if (!isPlatformBrowser(this.platformId)) return;
-    this.http.get<any[]>('http://localhost:3000/api/guards').subscribe({
+    this.http.get<any[]>(`${this.apiUrl}/guards`).subscribe({
       next: (data) => {
         this.guards = (data || []).map(guard => this.normalizeGuardExtended(guard));
         this.syncGuardPresence(); // Ensure offline ones show as offline
@@ -286,7 +289,7 @@ export class MapaComponent implements OnInit, OnDestroy {
       // Obtener usuario y arrancar
       const currentUser = this.authService.getCurrentUser();
       if (currentUser && currentUser.email) {
-        this.http.get<any>(`http://localhost:3000/api/admins/${currentUser.email}`).subscribe({
+        this.http.get<any>(`${this.apiUrl}/admins/${currentUser.email}`).subscribe({
           next: (adminData) => {
             let fLat = lat, fLng = lng, fZoom = zoom;
             if (adminData.lat && adminData.lng) {
@@ -660,7 +663,7 @@ export class MapaComponent implements OnInit, OnDestroy {
 
       console.log('[MAPA] Enviando edificio al servidor:', newBuilding);
 
-      this.http.post('http://localhost:3000/api/buildings', newBuilding).subscribe({
+      this.http.post(`${this.apiUrl}/buildings`, newBuilding).subscribe({
         next: (res: any) => {
           console.log('[MAPA] Edificio guardado con éxito:', res);
           this.showFeedback('Edificio guardado correctamente.', 'success');
@@ -709,7 +712,7 @@ export class MapaComponent implements OnInit, OnDestroy {
     const user = this.authService.getCurrentUser();
     if (!user) return;
 
-    this.http.patch('http://localhost:3000/api/admins/update', {
+    this.http.patch(`${this.apiUrl}/admins/update`, {
       email: user.email,
       zone: coords
     }).subscribe({
@@ -736,7 +739,7 @@ export class MapaComponent implements OnInit, OnDestroy {
       this.customBuildingsLayer.clearLayers();
     }
 
-    this.http.get<any[]>('http://localhost:3000/api/buildings').subscribe({
+    this.http.get<any[]>(`${this.apiUrl}/buildings`).subscribe({
       next: (buildings) => {
         this.customBuildings = buildings;
         if (buildings.length > 0) {
@@ -836,7 +839,7 @@ export class MapaComponent implements OnInit, OnDestroy {
   }
 
   private deleteCustomBuilding(id: string) {
-    this.http.delete(`http://localhost:3000/api/buildings/${id}`).subscribe({
+    this.http.delete(`${this.apiUrl}/buildings/${id}`).subscribe({
       next: () => {
         this.showFeedback('Edificio eliminado', 'success');
         this.loadCustomBuildings();
@@ -902,7 +905,7 @@ export class MapaComponent implements OnInit, OnDestroy {
     this.guardMarkers.clear();
 
     // Fetch latest notifications for all guards to show their status colors
-    this.http.get<any[]>('http://localhost:3000/api/notifications/latest_all').subscribe({
+    this.http.get<any[]>(`${this.apiUrl}/notifications/latest_all`).subscribe({
       next: (notifs) => {
         const notifMap = new Map();
         notifs.forEach(n => notifMap.set(n.user_id, n.status));
@@ -1050,7 +1053,7 @@ export class MapaComponent implements OnInit, OnDestroy {
       localStorage.setItem('currentUser', JSON.stringify(user));
 
       // Save to backend
-      this.http.patch('http://localhost:3000/api/admins/update', {
+      this.http.patch(`${this.apiUrl}/admins/update`, {
         email: user.email,
         lat: lat,
         lng: lng
@@ -1071,7 +1074,7 @@ export class MapaComponent implements OnInit, OnDestroy {
     const photoUrl = this.selectedGuard.foto || this.selectedGuard.photo_url || this.selectedGuard.image_url;
     if (!photoUrl) return 'https://via.placeholder.com/150';
     if (photoUrl.startsWith('http')) return photoUrl;
-    return `http://localhost:3000${photoUrl.startsWith('/') ? '' : '/'}${photoUrl}`;
+    return `${this.apiBaseUrl}${photoUrl.startsWith('/') ? '' : '/'}${photoUrl}`;
   }
   public searchGuard() {
     // If we are currently editing this guard, DO NOT reset everything
@@ -1200,7 +1203,7 @@ export class MapaComponent implements OnInit, OnDestroy {
       type: 'assignment'
     };
 
-    this.http.post('http://localhost:3000/api/notifications', payload).subscribe({
+    this.http.post(`${this.apiUrl}/notifications`, payload).subscribe({
       next: () => {
         console.log('[MAPA] Notificación de asignación enviada.');
         this.showFeedback('Notificación enviada al guardia.', 'success');
@@ -1310,7 +1313,7 @@ export class MapaComponent implements OnInit, OnDestroy {
   }
 
   private updateGuard(guard: any) {
-    return this.http.patch(`http://localhost:3000/api/guards/${guard.idEmpleado}`, guard);
+    return this.http.patch(`${this.apiUrl}/guards/${guard.idEmpleado}`, guard);
   }
 
   // --- Heatmap Logic ---
@@ -1362,7 +1365,7 @@ export class MapaComponent implements OnInit, OnDestroy {
       const [reports, guards] = await Promise.all([
         this.reportService.getReports(),
         new Promise<any[]>((resolve) => {
-          this.http.get<any[]>('http://localhost:3000/api/guards').subscribe({
+          this.http.get<any[]>(`${this.apiUrl}/guards`).subscribe({
             next: (data) => resolve(data),
             error: (err) => {
               console.error('[DEBUG-HEATMAP] Error cargando guardias:', err);

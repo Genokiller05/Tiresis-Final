@@ -1,18 +1,18 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { EntradasSalidas } from './entradas-salidas';
+import { EntradasSalidasComponent } from './entradas-salidas.component';
 
-describe('EntradasSalidas', () => {
-  let component: EntradasSalidas;
-  let fixture: ComponentFixture<EntradasSalidas>;
+describe('EntradasSalidasComponent', () => {
+  let component: EntradasSalidasComponent;
+  let fixture: ComponentFixture<EntradasSalidasComponent>;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [EntradasSalidas]
+      imports: [EntradasSalidasComponent]
     })
     .compileComponents();
 
-    fixture = TestBed.createComponent(EntradasSalidas);
+    fixture = TestBed.createComponent(EntradasSalidasComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
   });

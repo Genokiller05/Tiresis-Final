@@ -1,151 +1,68 @@
 # Sistema de Vigilancia TIRESIS
 
-Este proyecto es una plataforma integral de seguridad y vigilancia que consta de un panel administrativo web, una aplicación móvil para guardias y residentes, y un backend que gestiona la lógica de negocio y la sincronización de datos.
+TIRESIS integra un panel administrativo Angular, una API Express y aplicaciones móviles para la operación de seguridad privada.
 
-## 📁 Estructura del Proyecto
+## Componentes
 
-El sistema se divide en los siguientes componentes principales:
+- `seguridad/`: panel web de administración y API Node.js/Express.
+- `seguridad-movil/`: aplicación móvil React Native/Expo.
+- `Tiresis/`: cliente Android nativo.
 
-*   **`seguridad/`**: Contiene el código fuente del **Panel Web Administrativo** (desarrollado en Angular) y el **Backend** (Node.js/Express).
-*   **`seguridad-movil/`**: Contiene el código fuente de la **Aplicación Móvil** (desarrollada en React Native con Expo).
+## Persistencia
 
----
+La API usa PostgreSQL de forma directa mediante la variable `DATABASE_URL`. El esquema idempotente y sus datos de catálogo se encuentran en `seguridad/database/schema.sql`; ya no se requiere un proyecto Supabase para ejecutar el panel web.
 
-## 🚀 Arquitectura y Tecnologías
+## Panel web y API
 
-### 1. Panel Web (Administrador)
-*   **Framework**: Angular (v21+).
-*   **Estilos**: TailwindCSS.
-*   **Mapas**: Leaflet para visualización de ubicaciones de guardias y edificios.
-*   **Funcionalidades**:
-    *   Gestión de usuarios (Administradores y Guardias).
-    *   Monitoreo de cámaras de seguridad.
-    *   Visualización de reportes de incidentes.
-    *   Registro de edificios y bitácora de entradas/salidas.
-    *   Integración con Stripe (OXXO) para gestión de pagos/suscripciones.
+```bash
+cd seguridad
+npm ci
+copy .env.example .env
+npm run db:migrate
+npm run start:server
+```
 
-### 2. Aplicación Móvil (Guardias/Residentes)
-*   **Framework**: React Native (Expo).
-*   **Funcionalidades**:
-    *   Inicio de sesión seguro.
-    *   **Registro de Visitantes**: Control de entradas y salidas con escaneo (futuro) y formularios manuales.
-    *   **Reporte de Incidentes**: Envío de reportes con descripción y evidencia fotográfica (usando la cámara del dispositivo).
-    *   **Botón de Pánico**: Acceso rápido a alertas.
-    *   Soporte multilingüe (Español/Inglés).
+En otra terminal, para desarrollo:
 
-### 3. Backend y Base de Datos
-*   **Servidor**: Node.js con Express (`seguridad/server.js`).
-*   **Base de Datos Principal**: **Supabase** (PostgreSQL).
-*   **Persistencia Local**: Sistema de respaldo en archivos JSON (`data/*.json`) para funcionamiento offline o híbrido.
-*   **Almacenamiento de Archivos**:
-    *   Local: Carpeta `uploads/` para imágenes subidas.
-    *   Nube: Integración con Supabase Storage (en proceso).
+```bash
+cd seguridad
+npm start
+```
 
----
+- API: `http://localhost:3000`
+- Comprobación: `http://localhost:3000/api/ping`
+- Panel Angular en desarrollo: `http://localhost:4200`
 
-## ⚙️ Configuración e Instalación
+Para un arranque equivalente a producción, primero genere el panel y después inicie API y migraciones:
 
-### Prerrequisitos
-*   Node.js (versión LTS recomendada, v18+).
-*   NPM (gestor de paquetes).
-*   Dispositivo móvil con Expo Go (para probar la app) o emulador Android/iOS.
+```bash
+npm run build
+npm run start:prod
+```
 
-### Paso 1: Configuración del Backend y Panel Web
-El backend reside dentro de la carpeta del proyecto web.
+La API sirve el panel compilado desde el mismo puerto.
 
-1.  Navega a la carpeta `seguridad`:
-    ```bash
-    cd seguridad
-    ```
-2.  Instala las dependencias:
-    ```bash
-    npm install
-    ```
+## Despliegue en Railway
 
-### Paso 2: Configuración de la App Móvil
+1. Cree un servicio PostgreSQL.
+2. Despliegue la carpeta `seguridad` mediante su `Dockerfile`.
+3. Asigne al servicio la referencia `DATABASE_URL` del PostgreSQL.
+4. Configure `DB_SSL=false` cuando utilice la referencia privada interna de Railway.
+5. Opcionalmente configure `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` y `STRIPE_WEBHOOK_SECRET`.
 
-1.  Navega a la carpeta `seguridad-movil`:
-    ```bash
-    cd seguridad-movil
-    ```
-2.  Instala las dependencias:
-    ```bash
-    npm install
-    ```
+El contenedor ejecuta automáticamente la migración antes de iniciar el servidor. Railway proporciona `PORT`; no es necesario fijarlo manualmente.
 
----
+## Validación
 
-## ▶️ Ejecución del Proyecto
+```bash
+npm run test:database
+npm run test:api
+npm test -- --watch=false
+npm run build
+```
 
-Para que el sistema funcione correctamente, debes ejecutar los servicios en el siguiente orden:
+`test:database` valida que el esquema pueda aplicarse más de una vez. `test:api` recorre altas, consultas, modificaciones y bajas de administradores, guardias, reportes, entradas/salidas, edificios y cámaras sobre PostgreSQL embebido de prueba.
 
-### 1. Iniciar el Backend (API)
-Este servicio debe estar corriendo para que la web y la app puedan consultar y guardar datos.
+## Alcance del demo
 
-*   **Comando**:
-    ```bash
-    cd seguridad
-    npm run start:server
-    ```
-*   **Puerto**: El servidor escuchará en `http://localhost:3000`.
-
-### 2. Iniciar el Panel Web
-*   **Comando**:
-    ```bash
-    cd seguridad
-    npm start
-    ```
-*   **Acceso**: Abre tu navegador en `http://localhost:4200`.
-
-### 3. Iniciar la App Móvil
-*   **Comando**:
-    ```bash
-    cd seguridad-movil
-    npx expo start
-    ```
-*   **Uso**:
-    *   Escanea el código QR con la app **Expo Go** en tu celular (Android/iOS).
-    *   O presiona `a` para abrir en emulador Android, `i` para simulador iOS, o `w` para web.
-
----
-
-## 🔑 Cuentas y Accesos
-
-### Administrador (Web)
-*   Se puede registrar una nueva cuenta desde la pantalla de Login -> "Registrarse".
-*   Si falla la conexión a Supabase, el sistema usará credenciales almacenadas localmente en `seguridad/data/admins.json`.
-
-### Guardias (Móvil)
-*   Los guardias deben ser registrados previamente por un Administrador desde el Panel Web.
-*   **Credenciales**: Usan su `email` y contraseña asignada (o `idEmpleado` según configuración).
-
----
-
-## 🛠️ Flujos de Trabajo Principales
-
-### A. Gestión de Guardias
-1.  **Admin** accede al panel web -> sección "Guardias".
-2.  Registra un nuevo guardia (Nombre, ID, Foto, Email).
-3.  El sistema guarda en Supabase (tabla `guards`) y localmente.
-4.  **Guardia** descarga la app e inicia sesión con sus credenciales.
-
-### B. Reporte de Incidentes
-1.  **Guardia** detecta una anomalía.
-2.  Abre la app móvil -> "Reportar Incidente".
-3.  Selecciona tipo, añade descripción y toma una foto.
-4.  Al enviar, la app manda los datos a la API (`POST /api/reports`).
-5.  El backend guarda el reporte en Supabase y la foto en `seguridad/data/uploads`.
-6.  **Admin** ve el nuevo reporte en su Dashboard Web en tiempo real (al recargar).
-
-### C. Bitácora de Accesos
-1.  **Guardia** registra una "Nueva Visita" en la app.
-2.  Ingresa datos del visitante y motivo.
-3.  Los datos se sincronizan con la tabla `entries_exits`.
-4.  El sistema permite auditar quién entra y sale de las instalaciones.
-
----
-
-## ⚠️ Notas Importantes
-*   **Supabase**: Las claves de configuración (`supabaseUrl`, `supabaseKey`) se encuentran actualmente en `seguridad/server.js`. Para producción, se recomienda moverlas a variables de entorno (`.env`).
-*   **Stripe**: El modo de pruebas está habilitado para pagos OXXO simulados.
-*   **Sincronización**: El backend intenta escribir primero en Supabase; si falla, usa archivos JSON locales como respaldo.
+El acceso de administrador y las contraseñas se mantienen deliberadamente sencillos para este demo. Antes de producción deben incorporarse hash de contraseñas, sesiones firmadas, autorización por rol, gestión de secretos y almacenamiento persistente externo para archivos subidos.
